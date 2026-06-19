@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Embedded Linux + IoT Monitor</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  :root {
+    --bg: #0A0E1A;
+    --card: #111827;
+    --border: #1F2D45;
+    --neon: #00FF88;
+    --neon2: #00C8FF;
+    --warn: #FFB800;
+    --danger: #FF4560;
+    --text: #E2E8F0;
+    --muted: #64748B;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', monospace; font-size: 14px; }
+
+  /* HEADER */
+  header {
+    background: linear-gradient(90deg, #0A0E1A 0%, #0D1B2A 50%, #0A0E1A 100%);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  header h1 { font-size: 1.1rem; letter-spacing: 3px; color: var(--neon); text-transform: uppercase; }
+  header h1 span { color: var(--neon2); }
+
+  /* STATUS BAR */
+  .statusbar {
+    display: flex; gap: 24px; align-items: center;
+    background: #0D1420; border-bottom: 1px solid var(--border);
+    padding: 8px 24px; font-size: 12px; color: var(--muted);
+  }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); display: inline-block; margin-right: 6px; }
+  .status-dot.connected { background: var(--neon); box-shadow: 0 0 6px var(--neon); animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+  .statusbar span { color: var(--text); }
+
+  /* LAYOUT */
+  main { padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  .section-title {
+    font-size: 11px; letter-spacing: 2px; color: var(--neon); text-transform: uppercase;
+    margin: 24px 0 12px; padding-left: 8px; border-left: 3px solid var(--neon);
+  }
+
+  /* CARDS */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 16px; position: relative; overflow: hidden;
+  }
+  .card::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, var(--neon), var(--neon2));
+  }
+  .card-label { font-size: 11px; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; margin-bottom: 8px; }
+  .card-value { font-size: 2rem; font-weight: 700; color: var(--neon); line-height: 1; }
+  .card-value.warn { color: var(--warn); }
+  .card-value.danger { color: var(--danger); }
+  .card-unit { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .card-sub { font-size: 11px; color: var(--muted); margin-top: 8px; }
+
+  /* PROGRESS BAR */
+  .bar-wrap { margin-top: 10px; background: #1F2D45; border-radius: 4px; height: 4px; }
+  .bar-fill { height: 4px; border-radius: 4px; background: var(--neon); transition: width .5s; }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-fill.danger { background: var(--danger); }
+
+  /* MOTION LED */
+  .led { width: 36px; height: 36px; border-radius: 50%; background: #1F2D45; margin: 4px 0; transition: all .3s; }
+  .led.on { background: var(--neon); box-shadow: 0 0 20px var(--neon), 0 0 40px rgba(0,255,136,.3); }
+  .led-label { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+  /* CHARTS */
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; margin-top: 16px; }
+  .chart-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px;
+  }
+  .chart-title { font-size: 11px; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; margin-bottom: 12px; }
+  canvas { width: 100% !important; }
+
+  @media (max-width: 600px) {
+    header { flex-direction: column; gap: 8px; }
+    .statusbar { flex-wrap: wrap; gap: 10px; }
+    main { padding: 12px; }
+    .card-value { font-size: 1.5rem; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>EMBEDDED <span>LINUX</span> + IoT MONITOR</h1>
+  <div style="font-size:11px;color:var(--muted)">채우진 / 2101087 / 군산대학교</div>
+</header>
+
+<div class="statusbar">
+  <div><span class="status-dot" id="dot"></span><span id="conn-label">DISCONNECTED</span></div>
+  <div>UPTIME <span id="uptime">--</span></div>
+  <div>TIME <span id="clock">--</span></div>
+  <div>WS <span id="ws-url">ws://localhost:8000/ws</span></div>
+</div>
+
+<main>
+  <!-- SYSTEM -->
+  <div class="section-title">System Metrics</div>
+  <div class="cards">
+    <div class="card">
+      <div class="card-label">CPU Usage</div>
+      <div class="card-value" id="cpu-val">--</div>
+      <div class="card-unit">%</div>
+      <div class="bar-wrap"><div class="bar-fill" id="cpu-bar" style="width:0%"></div></div>
+      <div class="card-sub" id="cpu-cores">-- cores</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Memory</div>
+      <div class="card-value" id="mem-val">--</div>
+      <div class="card-unit">%</div>
+      <div class="bar-wrap"><div class="bar-fill" id="mem-bar" style="width:0%"></div></div>
+      <div class="card-sub" id="mem-sub">-- / -- MB</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Disk</div>
+      <div class="card-value" id="disk-val">--</div>
+      <div class="card-unit">%</div>
+      <div class="bar-wrap"><div class="bar-fill" id="disk-bar" style="width:0%"></div></div>
+      <div class="card-sub" id="disk-sub">-- / -- GB</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Network</div>
+      <div class="card-value" id="net-val">--</div>
+      <div class="card-unit">KB/s ↑↓</div>
+      <div class="card-sub" id="net-sub">↑ -- / ↓ -- KB/s</div>
+    </div>
+  </div>
+
+  <div class="charts">
+    <div class="chart-card">
+      <div class="chart-title">CPU &amp; Memory — 60s</div>
+      <canvas id="sysChart" height="140"></canvas>
+    </div>
+    <div class="chart-card">
+      <div class="chart-title">Network KB/s — 60s</div>
+      <canvas id="netChart" height="140"></canvas>
+    </div>
+  </div>
+
+  <!-- IoT -->
+  <div class="section-title">IoT Sensors</div>
+  <div class="cards">
+    <div class="card">
+      <div class="card-label">Temperature</div>
+      <div class="card-value" id="temp-val">--</div>
+      <div class="card-unit">°C</div>
+      <div class="bar-wrap"><div class="bar-fill" id="temp-bar" style="width:0%"></div></div>
+    </div>
+    <div class="card">
+      <div class="card-label">Humidity</div>
+      <div class="card-value" id="hum-val">--</div>
+      <div class="card-unit">%</div>
+      <div class="bar-wrap"><div class="bar-fill" id="hum-bar" style="width:0%"></div></div>
+    </div>
+    <div class="card">
+      <div class="card-label">Light</div>
+      <div class="card-value" id="light-val">--</div>
+      <div class="card-unit">lux</div>
+      <div class="bar-wrap"><div class="bar-fill" id="light-bar" style="width:0%"></div></div>
+    </div>
+    <div class="card" style="display:flex;flex-direction:column;align-items:flex-start">
+      <div class="card-label">Motion</div>
+      <div class="led" id="motion-led"></div>
+      <div class="led-label" id="motion-label">INACTIVE</div>
+    </div>
+  </div>
+
+  <div class="charts">
+    <div class="chart-card" style="grid-column: 1 / -1">
+      <div class="chart-title">IoT Sensors — 60s (온도/습도 좌축 | 조도 우축)</div>
+      <canvas id="iotChart" height="140"></canvas>
+    </div>
+  </div>
+</main>
+
+<script>
+const MAX = 60;
+const labels = Array(MAX).fill('');
+
+function mkDataset(label, color, yAxisID='y') {
+  return {
+    label, data: Array(MAX).fill(null), borderColor: color,
+    backgroundColor: color + '18', borderWidth: 2,
+    pointRadius: 0, tension: 0.3, fill: false, yAxisID
+  };
+}
+
+const sysChart = new Chart(document.getElementById('sysChart'), {
+  type: 'line',
+  data: {
+    labels: [...labels],
+    datasets: [
+      mkDataset('CPU %', '#00FF88'),
+      mkDataset('MEM %', '#00C8FF'),
+    ]
+  },
+  options: {
+    animation: false, responsive: true,
+    scales: {
+      x: { display: false },
+      y: { min: 0, max: 100, grid: { color: '#1F2D45' }, ticks: { color: '#64748B' } }
+    },
+    plugins: { legend: { labels: { color: '#E2E8F0', boxWidth: 12 } } }
+  }
+});
+
+const netChart = new Chart(document.getElementById('netChart'), {
+  type: 'line',
+  data: {
+    labels: [...labels],
+    datasets: [
+      mkDataset('↑ Sent KB/s', '#FFB800'),
+      mkDataset('↓ Recv KB/s', '#FF4560'),
+    ]
+  },
+  options: {
+    animation: false, responsive: true,
+    scales: {
+      x: { display: false },
+      y: { min: 0, grid: { color: '#1F2D45' }, ticks: { color: '#64748B' } }
+    },
+    plugins: { legend: { labels: { color: '#E2E8F0', boxWidth: 12 } } }
+  }
+});
+
+const iotChart = new Chart(document.getElementById('iotChart'), {
+  type: 'line',
+  data: {
+    labels: [...labels],
+    datasets: [
+      mkDataset('온도 °C', '#FF6B6B', 'y'),
+      mkDataset('습도 %', '#4ECDC4', 'y'),
+      mkDataset('조도 lux', '#FFE66D', 'y2'),
+    ]
+  },
+  options: {
+    animation: false, responsive: true,
+    scales: {
+      x: { display: false },
+      y:  { min: 0, max: 100, grid: { color: '#1F2D45' }, ticks: { color: '#64748B' }, position: 'left' },
+      y2: { min: 0, max: 1100, grid: { display: false }, ticks: { color: '#FFE66D' }, position: 'right' }
+    },
+    plugins: { legend: { labels: { color: '#E2E8F0', boxWidth: 12 } } }
+  }
+});
+
+function push(chart, ...values) {
+  chart.data.datasets.forEach((ds, i) => {
+    ds.data.push(values[i] ?? null);
+    if (ds.data.length > MAX) ds.data.shift();
+  });
+  chart.data.labels.push('');
+  if (chart.data.labels.length > MAX) chart.data.labels.shift();
+  chart.update('none');
+}
+
+function setBar(id, pct) {
+  const el = document.getElementById(id);
+  el.style.width = Math.min(pct, 100) + '%';
+  el.className = 'bar-fill' + (pct >= 90 ? ' danger' : pct >= 70 ? ' warn' : '');
+}
+
+function setVal(id, v, pct) {
+  const el = document.getElementById(id);
+  el.textContent = v;
+  el.className = 'card-value' + (pct >= 90 ? ' danger' : pct >= 70 ? ' warn' : '');
+}
+
+function fmtUptime(s) {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+}
+
+function update(d) {
+  const sys = d.system, iot = d.iot;
+
+  // CPU
+  setVal('cpu-val', sys.cpu.percent.toFixed(1), sys.cpu.percent);
+  setBar('cpu-bar', sys.cpu.percent);
+  document.getElementById('cpu-cores').textContent = `${sys.cpu.count} cores`;
+
+  // MEM
+  setVal('mem-val', sys.memory.percent.toFixed(1), sys.memory.percent);
+  setBar('mem-bar', sys.memory.percent);
+  document.getElementById('mem-sub').textContent = `${sys.memory.used_mb} / ${sys.memory.total_mb} MB`;
+
+  // DISK
+  setVal('disk-val', sys.disk.percent.toFixed(1), sys.disk.percent);
+  setBar('disk-bar', sys.disk.percent);
+  document.getElementById('disk-sub').textContent = `${sys.disk.used_gb} / ${sys.disk.total_gb} GB`;
+
+  // NET
+  const netTotal = sys.network.sent_kbps + sys.network.recv_kbps;
+  document.getElementById('net-val').textContent = netTotal.toFixed(1);
+  document.getElementById('net-sub').textContent = `↑ ${sys.network.sent_kbps} / ↓ ${sys.network.recv_kbps} KB/s`;
+
+  // UPTIME
+  document.getElementById('uptime').textContent = fmtUptime(sys.uptime);
+
+  // CHARTS
+  push(sysChart, sys.cpu.percent, sys.memory.percent);
+  push(netChart, sys.network.sent_kbps, sys.network.recv_kbps);
+
+  // IoT
+  setVal('temp-val', iot.temperature.toFixed(1), ((iot.temperature - 15) / 25) * 100);
+  setBar('temp-bar', ((iot.temperature - 15) / 25) * 100);
+
+  setVal('hum-val', iot.humidity.toFixed(1), iot.humidity);
+  setBar('hum-bar', iot.humidity);
+
+  setVal('light-val', iot.light.toFixed(0), (iot.light / 1000) * 100);
+  setBar('light-bar', (iot.light / 1000) * 100);
+
+  const led = document.getElementById('motion-led');
+  const lbl = document.getElementById('motion-label');
+  if (iot.motion) { led.className = 'led on'; lbl.textContent = 'DETECTED'; lbl.style.color = '#00FF88'; }
+  else            { led.className = 'led';    lbl.textContent = 'INACTIVE';  lbl.style.color = '#64748B'; }
+
+  push(iotChart, iot.temperature, iot.humidity, iot.light);
+}
+
+// Clock
+setInterval(() => {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString('ko-KR');
+}, 1000);
+
+// WebSocket with auto-reconnect
+const WS_URL = `ws://${location.host}/ws`;
+document.getElementById('ws-url').textContent = WS_URL;
+
+function connect() {
+  const ws = new WebSocket(WS_URL);
+  ws.onopen = () => {
+    document.getElementById('dot').className = 'status-dot connected';
+    document.getElementById('conn-label').textContent = 'CONNECTED';
+  };
+  ws.onmessage = e => update(JSON.parse(e.data));
+  ws.onclose = () => {
+    document.getElementById('dot').className = 'status-dot';
+    document.getElementById('conn-label').textContent = 'RECONNECTING...';
+    setTimeout(connect, 2000);
+  };
+  ws.onerror = () => ws.close();
+}
+connect();
+</script>
+</body>
+</html>
